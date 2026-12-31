@@ -8,6 +8,9 @@
   clip.py build SRC OUT.mp4 --hook 43.75-46.2 [--hook 15.4-16.5] --start 4.85 \
       --line1 "HE OFFERED $1,000" --line2 "TO RESTART THIS MATCH" [--bleep 44.18-44.56] [--text-y 810]
       bester Moment zuerst mit Text in der Mitte, Blitz + Wusch, dann der Clip ab --start.
+      Eigener Beat + Boom beim Wechsel sind immer dabei (Lautstaerke --music-vol, Standard 0.32; aus mit --no-music)
+      --fx NAME@SEKUNDE (mehrfach): boing, slide (etwas faellt), fail (traurige Posaune), cash (Geld), pop, boom
+          Fuer einen lustigen Clip 3 bis 5 Effekte an passende Stellen in kurzen Sprechpausen setzen.
       Alle Zeiten sind Sekunden im Original. Bricht ab, wenn das Ergebnis kuerzer als 60 s ist.
 """
 import argparse, glob, json, os, subprocess, sys, tempfile
@@ -89,6 +92,20 @@ def build(a):
            f"[a{n}]atrim=start={a.start},asetpts=PTS-STARTPTS,alimiter=limit=0.9[ma]", "[ha][ma]concat=n=2:v=0:a=1[a]"]
     run("ffmpeg", "-v", "error", "-y", "-vn", "-i", a.src, "-f", "lavfi", "-t", dur, "-i", "sine=f=1000:r=44100", "-f", "lavfi", "-t", 0.35, "-i", "anoisesrc=c=pink:r=44100:a=0.6",
         "-filter_complex", ";".join(ac), "-map", "[a]", f"{tmp}/a.wav")
+    if a.music or a.fx:   # eigener Beat (duckt unter Stimmen) und Effekte
+        run(sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound.py"), tmp)
+        T = probe(f"{tmp}/a.wav"); ins = ["-i", f"{tmp}/a.wav", "-i", f"{tmp}/beat.wav"]
+        vol = a.music_vol if a.music else 0
+        g = ["[0:a]asplit=2[v][k]", f"[1:a]aformat=channel_layouts=stereo,atrim=0:{T:.3f},volume={vol},afade=t=out:st={T-1:.3f}:d=1[b]",
+             "[b][k]sidechaincompress=threshold=0.04:ratio=4:attack=15:release=350[bd]"]
+        ev = [("boom", hl - .03)] if a.music else []
+        for e in a.fx:
+            nm, t = e.split("@"); ev.append((nm, hl + float(t) - a.start))
+        for i, (nm, t) in enumerate(ev):
+            if not 0 <= t < T: sys.exit(f"Effekt {nm} liegt ausserhalb des Clips.")
+            ins += ["-i", f"{tmp}/{nm}.wav"]; g.append(f"[{i+2}:a]aformat=channel_layouts=stereo,volume=0.5,adelay={int(t*1000)}:all=1[e{i}]")
+        g.append("[v][bd]" + "".join(f"[e{i}]" for i in range(len(ev))) + f"amix=inputs={len(ev)+2}:normalize=0:duration=first,alimiter=limit=0.9[a]")
+        run("ffmpeg", "-v", "error", "-y", *ins, "-filter_complex", ";".join(g), "-map", "[a]", f"{tmp}/mix.wav"); os.replace(f"{tmp}/mix.wav", f"{tmp}/a.wav")
     open(f"{tmp}/l.txt", "w").write(f"file '{tmp}/h.mp4'\nfile '{tmp}/m.mp4'\n")
     run("ffmpeg", "-v", "error", "-y", "-f", "concat", "-safe", 0, "-i", f"{tmp}/l.txt", "-i", f"{tmp}/a.wav", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac", "-b:a", "160k", "-shortest", "-movflags", "+faststart", a.out)
     chk = os.path.splitext(a.out)[0] + "-check.jpg"
@@ -99,7 +116,7 @@ p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDes
 q = s.add_parser("inspect"); q.add_argument("src"); q.add_argument("out")
 q = s.add_parser("zoom"); q.add_argument("src"); q.add_argument("out"); q.add_argument("a", type=float); q.add_argument("b", type=float)
 q = s.add_parser("build"); q.add_argument("src"); q.add_argument("out"); q.add_argument("--hook", action="append", required=True); q.add_argument("--start", type=float, default=0)
-q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--text-y", type=int, default=812)
+q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--music", action=argparse.BooleanOptionalAction, default=True); q.add_argument("--music-vol", type=float, default=0.32); q.add_argument("--fx", action="append", default=[]); q.add_argument("--text-y", type=int, default=812)
 a = p.parse_args()
 if a.c == "inspect": inspect(a.src, a.out)
 elif a.c == "zoom": zoom(a.src, a.out, a.a, a.b)
