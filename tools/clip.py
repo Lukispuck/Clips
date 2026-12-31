@@ -5,7 +5,7 @@
       sheet.jpg  1 Bild pro Sekunde (Zahl = Sekunde), caps.jpg = Untertitelzone, loud.txt = Lautstaerke
   clip.py zoom SRC OUT.jpg VON BIS
       feine Uebersicht (6 Bilder pro Sekunde) mit Zeitangabe
-  clip.py build SRC OUT.mp4 --hook 43.75-46.2 [--hook 15.4-16.5] --start 4.85 \
+  clip.py build SRC OUT.mp4 --hook 43.75-46.2 [--hook 15.4-16.5] --start 4.85 [--end 64] \
       --line1 "HE OFFERED $1,000" --line2 "TO RESTART THIS MATCH" [--bleep 44.18-44.56] [--text-y 810]
       bester Moment zuerst mit Text in der Mitte, Blitz + Wusch, dann der Clip ab --start.
       Eigener Beat + Boom beim Wechsel sind immer dabei (Lautstaerke --music-vol, Standard 0.32; aus mit --no-music)
@@ -66,7 +66,7 @@ def rng(s):
     a, b = map(float, s.split("-")); assert b > a; return a, b
 
 def build(a):
-    dur = probe(a.src); hooks = [rng(h) for h in a.hook]; bl = [rng(b) for b in a.bleep]
+    dur = min(probe(a.src), a.end or 1e9); hooks = [rng(h) for h in a.hook]; bl = [rng(b) for b in a.bleep]
     hl = sum(y - x for x, y in hooks); total = hl + dur - a.start
     if not 1.5 <= hl <= 3.5: sys.exit(f"Hook ist {hl:.2f}s lang, erlaubt sind 1.5 bis 3.5.")
     if total < 60.05: sys.exit(f"Ergebnis waere nur {total:.2f}s lang: --start frueher setzen.")
@@ -80,7 +80,7 @@ def build(a):
     fc += ["".join(f"[h{i}]" for i in range(n)) + f"concat=n={n}:v=1:a=0,scale=w='2*trunc(1080*(1+0.05*t)/2)':h='2*trunc(1920*(1+0.05*t)/2)':eval=frame,crop=1080:1920,setsar=1[z]",
            f"[{n}:v]fps=60[tx];[z][tx]overlay=0:0:shortest=1,setsar=1[v]"]
     run("ffmpeg", "-v", "error", "-y", *ins, "-loop", 1, "-t", f"{hl:.3f}", "-i", png, "-filter_complex", ";".join(fc), "-map", "[v]", *enc, f"{tmp}/h.mp4")
-    run("ffmpeg", "-v", "error", "-y", "-ss", a.start, "-i", a.src, "-vf", "fps=60,scale=1080:1920,setsar=1,fade=t=in:st=0:d=0.15:color=white", *enc, f"{tmp}/m.mp4")
+    run("ffmpeg", "-v", "error", "-y", "-ss", a.start, "-to", dur, "-i", a.src, "-vf", "fps=60,scale=1080:1920,setsar=1,fade=t=in:st=0:d=0.15:color=white", *enc, f"{tmp}/m.mp4")
     hl = probe(f"{tmp}/h.mp4")
     ac = [f"[0:a]aresample=44100,aformat=channel_layouts=stereo,volume=0:enable='{on}'[mu]",
           f"[1:a]aformat=channel_layouts=stereo,volume=0:enable='not({on})'[be]",
@@ -90,7 +90,7 @@ def build(a):
            f"[2:a]highpass=f=500,afade=t=in:d=0.25,afade=t=out:st=0.27:d=0.08,adelay={int((hl-.35)*1000)}:all=1,aformat=channel_layouts=stereo[wh]",
            "[h0][wh]amix=inputs=2:normalize=0:duration=first,alimiter=limit=0.9[ha]",
            f"[a{n}]atrim=start={a.start},asetpts=PTS-STARTPTS,alimiter=limit=0.9[ma]", "[ha][ma]concat=n=2:v=0:a=1[a]"]
-    run("ffmpeg", "-v", "error", "-y", "-vn", "-i", a.src, "-f", "lavfi", "-t", dur, "-i", "sine=f=1000:r=44100", "-f", "lavfi", "-t", 0.35, "-i", "anoisesrc=c=pink:r=44100:a=0.6",
+    run("ffmpeg", "-v", "error", "-y", "-vn", "-t", dur, "-i", a.src, "-f", "lavfi", "-t", dur, "-i", "sine=f=1000:r=44100", "-f", "lavfi", "-t", 0.35, "-i", "anoisesrc=c=pink:r=44100:a=0.6",
         "-filter_complex", ";".join(ac), "-map", "[a]", f"{tmp}/a.wav")
     if a.music or a.fx:   # eigener Beat (duckt unter Stimmen) und Effekte
         run(sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "sound.py"), tmp)
@@ -116,7 +116,7 @@ p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDes
 q = s.add_parser("inspect"); q.add_argument("src"); q.add_argument("out")
 q = s.add_parser("zoom"); q.add_argument("src"); q.add_argument("out"); q.add_argument("a", type=float); q.add_argument("b", type=float)
 q = s.add_parser("build"); q.add_argument("src"); q.add_argument("out"); q.add_argument("--hook", action="append", required=True); q.add_argument("--start", type=float, default=0)
-q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--music", action=argparse.BooleanOptionalAction, default=True); q.add_argument("--music-vol", type=float, default=0.32); q.add_argument("--fx", action="append", default=[]); q.add_argument("--text-y", type=int, default=812)
+q.add_argument("--end", type=float); q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--music", action=argparse.BooleanOptionalAction, default=True); q.add_argument("--music-vol", type=float, default=0.32); q.add_argument("--fx", action="append", default=[]); q.add_argument("--text-y", type=int, default=812)
 a = p.parse_args()
 if a.c == "inspect": inspect(a.src, a.out)
 elif a.c == "zoom": zoom(a.src, a.out, a.a, a.b)
