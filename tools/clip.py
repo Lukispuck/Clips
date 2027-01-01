@@ -13,7 +13,8 @@
       --pitch VON-BIS:hi|lo (mehrfach): Stimme hoch (Chipmunk) oder tief (Monster), Tempo bleibt gleich, Bild zoomt dabei.
           2 bis 3 Stellen pro Clip, je 1 bis 3 s, genau auf der Pointe. Liegt die Stelle im Hook, ist sie dort auch verstellt.
       Keine erzeugten Soundeffekte (Wunsch des Nutzers).
-      Alle Zeiten sind Sekunden im Original. Bricht ab, wenn das Ergebnis kuerzer als 60 s ist.
+      Alle Zeiten sind Sekunden im Original. Ziel sind 20 bis 35 s. Bricht ab, wenn das Ergebnis kuerzer als --min (Standard 18) oder laenger als --max (Standard 36) ist.
+      --cut VON-BIS (mehrfach): Leerlauf im Hauptteil herausschneiden, Zeiten ebenfalls im Original.
 """
 import argparse, glob, json, os, subprocess, sys, tempfile
 
@@ -87,11 +88,30 @@ def pitched(src, dur, ps, tmp):
     run("ffmpeg", "-v", "error", "-y", "-f", "f32le", "-ar", 44100, "-ac", 2, "-i", f"{tmp}/p.f32", f"{tmp}/p.wav")
     return f"{tmp}/p.wav"
 
+def drop(a):
+    """Leerlauf (--cut) aus dem Original entfernen und alle Zeiten umrechnen."""
+    cs = sorted(rng(c) for c in a.cut)
+    gone = lambda t: sum(max(0, min(t, e) - b) for b, e in cs)
+    f = lambda t: t - gone(t)
+    for z in a.hook + a.bleep + [q.rsplit(":", 1)[0] for q in a.pitch]:
+        b, e = rng(z)
+        if any(b < y and e > x for x, y in cs): sys.exit(f"--cut ueberschneidet sich mit {z}.")
+    g = lambda z: "{:.3f}-{:.3f}".format(*map(f, rng(z)))
+    keep = "not(" + "+".join(f"between(t,{b},{e})" for b, e in cs) + ")"
+    out = tempfile.mktemp(suffix=".mp4")
+    run("ffmpeg", "-v", "error", "-y", "-i", a.src, "-vf", f"fps=60,select='{keep}',setpts=N/60/TB",
+        "-af", f"aresample=44100,asetnsamples=64,aselect='{keep}',asetpts=N/SR/TB", "-c:v", "libx264", "-preset", "fast", "-crf", 14, "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "256k", out)
+    a.src, a.start, a.end = out, f(a.start), f(a.end) if a.end else None
+    a.hook = [g(z) for z in a.hook]; a.bleep = [g(z) for z in a.bleep]
+    a.pitch = [g(q.rsplit(":", 1)[0]) + ":" + q.rsplit(":", 1)[1] for q in a.pitch]
+
 def build(a):
+    if a.cut: drop(a)
     dur = min(probe(a.src), a.end or 1e9); hooks = [rng(h) for h in a.hook]; bl = [rng(b) for b in a.bleep]
     hl = sum(y - x for x, y in hooks); total = hl + dur - a.start
     if not 1.5 <= hl <= 3.5: sys.exit(f"Hook ist {hl:.2f}s lang, erlaubt sind 1.5 bis 3.5.")
-    if total < 60.05: sys.exit(f"Ergebnis waere nur {total:.2f}s lang: --start frueher setzen.")
+    if total < a.min: sys.exit(f"Ergebnis waere nur {total:.2f}s lang: --start frueher setzen.")
+    if total > a.max: sys.exit(f"Ergebnis waere {total:.2f}s lang: mit --start, --end oder --cut kuerzen.")
     ps = []
     for q in a.pitch:
         z, k = q.rsplit(":", 1); b, e = rng(z)
@@ -140,7 +160,7 @@ p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDes
 q = s.add_parser("inspect"); q.add_argument("src"); q.add_argument("out")
 q = s.add_parser("zoom"); q.add_argument("src"); q.add_argument("out"); q.add_argument("a", type=float); q.add_argument("b", type=float)
 q = s.add_parser("build"); q.add_argument("src"); q.add_argument("out"); q.add_argument("--hook", action="append", required=True); q.add_argument("--start", type=float, default=0)
-q.add_argument("--end", type=float); q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--music", action=argparse.BooleanOptionalAction, default=True); q.add_argument("--music-vol", type=float, default=0.32); q.add_argument("--pitch", action="append", default=[]); q.add_argument("--text-y", type=int, default=812)
+q.add_argument("--end", type=float); q.add_argument("--line1", required=True); q.add_argument("--line2", required=True); q.add_argument("--bleep", action="append", default=[]); q.add_argument("--music", action=argparse.BooleanOptionalAction, default=True); q.add_argument("--music-vol", type=float, default=0.32); q.add_argument("--pitch", action="append", default=[]); q.add_argument("--cut", action="append", default=[]); q.add_argument("--min", type=float, default=18); q.add_argument("--max", type=float, default=36); q.add_argument("--text-y", type=int, default=812)
 a = p.parse_args()
 if a.c == "inspect": inspect(a.src, a.out)
 elif a.c == "zoom": zoom(a.src, a.out, a.a, a.b)
